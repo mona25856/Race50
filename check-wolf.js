@@ -1,4 +1,4 @@
-// check-xo.js
+// check-wolf.js
 import puppeteer from 'puppeteer';
 import path from 'path';
 import fs from 'fs';
@@ -15,38 +15,37 @@ const USER_ID_GUEST = 51660277;
 const GROUP_ID = 18432094;
 
 // ═══════════════════════════════════════════════════════════════
-// الإعدادات العامة
+// الإعدادات
 // ═══════════════════════════════════════════════════════════════
-const MIN_WAIT_AFTER_DISCONNECT = 1500;
+const MIN_WAIT_AFTER_DISCONNECT = 1200;
 const MAX_WAIT_START = 40000;
 const MAX_PLAY_TIME = 5 * 60 * 1000;
 const POLL_INTERVAL = 150;
 const MAX_LOBBY_ATTEMPTS = 3;
 const MAX_STUCK_ATTEMPTS = 3;
-const WAIT_AFTER_NAVIGATE = 3000;
-const WAIT_AFTER_JOIN = 1000;
-const WAIT_AFTER_CLOSE = 2500;
-const WAIT_AFTER_INJECT = 1000;
-const WAIT_AFTER_LEAVE = 2000;
+const WAIT_AFTER_NAVIGATE = 2200;
+const WAIT_AFTER_JOIN = 700;
+const WAIT_AFTER_CLOSE = 2000;
+const WAIT_AFTER_INJECT = 700;
+const WAIT_AFTER_LEAVE = 1200;
 const END_CONFIRM_WAIT = 2500;
-const MIN_CYCLES_FOR_REAL_GAME = 3;
+const MIN_DRAGS_FOR_REAL_GAME = 15;
 const VERIFY_MEMBERS_DELAY = 800;
 
-// ─── تسريع الوقت (XO لا يحتوي فيديوهات) ───
-const SKIP_VIDEOS = false;
+const SKIP_VIDEOS = true;
 const TIME_SCALE = 3;
 
 // ═══════════════════════════════════════════════════════════════
-// إعدادات لعبة XO (تم تحديث الإصدار إلى 5.3.3)
+// إعدادات XO Battles
 // ═══════════════════════════════════════════════════════════════
 const EXPERIENCE_ID = 6;
 const LOBBY_TYPE_ID = 5;
-const EXPERIENCE_BUILD_VERSION = "5.3.3"; // ⬅️ تم التحديث هنا
+const EXPERIENCE_BUILD_VERSION = "5.3.3";
 const EXPERIENCE_PATH = `/experience/xo_battles/${EXPERIENCE_BUILD_VERSION}/index.html`;
-const LOBBY_DISPLAY_NAME = "❌ XO Battles";
+const LOBBY_DISPLAY_NAME = "ㅤ❌⭕ XO Battles ㅤ";
 
 // ═══════════════════════════════════════════════════════════════
-// إحداثيات النقرات الخاصة بـ XO
+// النقرات (XO Battles)
 // ═══════════════════════════════════════════════════════════════
 const CLICKS_GUEST = [
     { x: 200, y: 271 },
@@ -63,9 +62,6 @@ const DELAY_AFTER_GUEST = 60;
 const DELAY_AFTER_HOST = 100;
 const TARGET_CYCLE_MS = 500;
 
-// ═══════════════════════════════════════════════════════════════
-// رؤوس HTTP
-// ═══════════════════════════════════════════════════════════════
 const baseHeaders = {
     "Host": "experience.palringo.com",
     "Connection": "keep-alive",
@@ -112,12 +108,9 @@ async function createSession(token, name) {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (!data.token) throw new Error("no token");
-
-        const putRes = await fetch(`https://experience.palringo.com/experience/session/token/${data.token}`, {
+        await fetch(`https://experience.palringo.com/experience/session/token/${data.token}`, {
             method: "PUT", headers, body: JSON.stringify(body)
         });
-        if (!putRes.ok) throw new Error(`PUT failed: HTTP ${putRes.status}`);
-
         console.log(`[${name}] ✅ جاهزة`);
         return data.token;
     } catch (e) {
@@ -183,23 +176,14 @@ async function leaveFromBothAccounts(lobbyId) {
     console.log(`🚪 تفكيك اللوبي ${lobbyId}...`);
     const hostHeaders = { ...baseHeaders, "authorization": `Bearer ${TOKEN_HOST}`, "content-length": "0" };
 
-    try {
-        const r = await fetch(`https://experience.palringo.com/lobby/id/${lobbyId}/user`, {
+    await Promise.all([
+        fetch(`https://experience.palringo.com/lobby/id/${lobbyId}/user`, {
             method: "DELETE", headers: { ...baseHeaders, "authorization": `Bearer ${TOKEN_GUEST}` }
-        });
-        console.log(`   [الضيف] leave → ${r.status}`);
-    } catch (e) {}
-
-    try {
-        const r = await fetch(`https://experience.palringo.com/lobby/id/${lobbyId}`, {
+        }).then(r => console.log(`   [الضيف] leave → ${r.status}`)).catch(() => {}),
+        fetch(`https://experience.palringo.com/lobby/id/${lobbyId}`, {
             method: "DELETE", headers: hostHeaders
-        });
-        console.log(`   [المنشئ] DELETE → ${r.status}`);
-        if (r.status === 200 || r.status === 204) {
-            await sleep(WAIT_AFTER_LEAVE);
-            return true;
-        }
-    } catch (e) {}
+        }).then(r => console.log(`   [المنشئ] DELETE → ${r.status}`)).catch(() => {})
+    ]);
 
     await Promise.all([
         fetch(`https://experience.palringo.com/lobby/id/${lobbyId}/close`, {
@@ -211,7 +195,7 @@ async function leaveFromBothAccounts(lobbyId) {
     ]);
 
     await sleep(WAIT_AFTER_LEAVE);
-    return false;
+    return true;
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -342,7 +326,7 @@ async function createLobbySmart(token, oldLobbyId = null) {
             await leaveFromBothAccounts(stuckId);
         } else {
             console.log(`⚠️ محاولة ${i}: ${result.status} ${errorMsg.slice(0, 80)}`);
-            await sleep(2000);
+            await sleep(1500);
         }
     }
     console.log(`❌ فشل إنشاء لوبي`);
@@ -350,11 +334,11 @@ async function createLobbySmart(token, oldLobbyId = null) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// المتصفح (نفس توزيع Golden Goal تماماً)
+// المتصفح
 // ═══════════════════════════════════════════════════════════════
 async function navigateToLobby(page, token, lobbyId) {
     await page.setExtraHTTPHeaders({
-        'Authorization': `Bearer ${token}`, // التوكن الأساسي هنا
+        'Authorization': `Bearer ${token}`,
         'Origin': 'https://experiences.wolfservices.production.wolf.live',
         'X-Requested-With': 'com.palringo.android'
     });
@@ -364,7 +348,7 @@ async function navigateToLobby(page, token, lobbyId) {
 
 async function navigateToMainPage(page, token) {
     await page.setExtraHTTPHeaders({
-        'Authorization': `Bearer ${token}`, // التوكن الأساسي هنا
+        'Authorization': `Bearer ${token}`,
         'Origin': 'https://experiences.wolfservices.production.wolf.live',
         'X-Requested-With': 'com.palringo.android'
     });
@@ -376,52 +360,88 @@ async function navigateToMainPage(page, token) {
 // ⏩ مُسرِّع الوقت
 // ═══════════════════════════════════════════════════════════════
 async function installTimeAccelerator(page, scale = TIME_SCALE) {
-    if (scale <= 1) return;
     await page.evaluateOnNewDocument((scale) => {
         if (window.__timeAccelInstalled) return;
         window.__timeAccelInstalled = true;
-
         const _perfNow = performance.now.bind(performance);
         const _dateNow = Date.now.bind(Date);
-        const _OrigDate = Date;
         const t0Perf = _perfNow();
         const t0Date = _dateNow();
-
-        try {
-            Object.defineProperty(performance, 'now', {
-                configurable: true,
-                value: () => t0Perf + (_perfNow() - t0Perf) * scale
-            });
-        } catch (e) {}
-
-        function PDate(...args) {
-            if (args.length === 0) return new _OrigDate(t0Date + (_dateNow() - t0Date) * scale);
-            return new _OrigDate(...args);
-        }
-        PDate.prototype = _OrigDate.prototype;
-        PDate.now = () => t0Date + (_dateNow() - t0Date) * scale;
-        PDate.parse = _OrigDate.parse;
-        PDate.UTC = _OrigDate.UTC;
-        try { window.Date = PDate; } catch (e) {}
-
+        try { Object.defineProperty(performance, 'now', { configurable: true, value: () => t0Perf + (_perfNow() - t0Perf) * scale }); } catch (e) {}
+        try { Date.now = () => t0Date + (_dateNow() - t0Date) * scale; } catch (e) {}
         const _raf = window.requestAnimationFrame.bind(window);
-        window.requestAnimationFrame = (cb) => _raf((t) => {
-            const scaled = t0Perf + (t - t0Perf) * scale;
-            cb(scaled);
-        });
-
+        window.requestAnimationFrame = (cb) => _raf((t) => { const scaled = t0Perf + (t - t0Perf) * scale; cb(scaled); });
         const _st = window.setTimeout;
         const _si = window.setInterval;
         window.setTimeout = (fn, ms, ...a) => _st(fn, Math.max(1, (typeof ms === 'number' ? ms : 0) / scale), ...a);
         window.setInterval = (fn, ms, ...a) => _si(fn, Math.max(1, (typeof ms === 'number' ? ms : 0) / scale), ...a);
-
         console.log(`⏩ TimeAccelerator ON (×${scale})`);
     }, scale);
 }
 
+// ═══════════════════════════════════════════════════════════════
+// تسريع الفيديوهات
+// ═══════════════════════════════════════════════════════════════
 async function installVideoSkip(page) {
     if (!SKIP_VIDEOS) return;
-    // ...
+    await page.evaluateOnNewDocument(() => {
+        window.__videosSkipped = 0;
+        const done = new WeakSet();
+        const nuke = (v) => {
+            if (!v || done.has(v)) return;
+            done.add(v);
+            window.__videosSkipped++;
+            try {
+                v.muted = true;
+                try { v.playbackRate = 16; } catch (e) {}
+                try { v.playbackRate = 100; } catch (e) {}
+                try { v.defaultPlaybackRate = 100; } catch (e) {}
+                const jump = () => {
+                    try {
+                        const d = v.duration;
+                        if (isFinite(d) && d > 0) { if (v.currentTime < d) v.currentTime = d; }
+                        else { v.currentTime = 1e9; }
+                    } catch (e) {}
+                };
+                jump();
+                let n = 0;
+                const iv = setInterval(() => { jump(); if (++n > 200) clearInterval(iv); }, 10);
+                setTimeout(() => {
+                    try {
+                        v.dispatchEvent(new Event('ended', { bubbles: true }));
+                        v.dispatchEvent(new Event('timeupdate', { bubbles: true }));
+                        v.dispatchEvent(new Event('canplaythrough', { bubbles: true }));
+                    } catch (e) {}
+                }, 30);
+            } catch (e) {}
+        };
+        const _play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () {
+            if (this.tagName === 'VIDEO') { nuke(this); return Promise.resolve(); }
+            return _play.apply(this, arguments);
+        };
+        const _load = HTMLMediaElement.prototype.load;
+        HTMLMediaElement.prototype.load = function () {
+            const r = _load.apply(this, arguments);
+            if (this.tagName === 'VIDEO') nuke(this);
+            return r;
+        };
+        new MutationObserver((muts) => {
+            for (const m of muts) for (const nd of m.addedNodes) {
+                if (nd.nodeType !== 1) continue;
+                if (nd.tagName === 'VIDEO') nuke(nd);
+                else if (nd.querySelectorAll) nd.querySelectorAll('video').forEach(nuke);
+            }
+        }).observe(document.documentElement || document, { childList: true, subtree: true });
+        setInterval(() => {
+            document.querySelectorAll('video').forEach((v) => {
+                if (!done.has(v)) nuke(v);
+                else {
+                    try { const d = v.duration; if (isFinite(d) && d > 0 && v.currentTime < d - 0.01) v.currentTime = d; } catch (e) {}
+                }
+            });
+        }, 20);
+    });
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -487,11 +507,8 @@ async function resetMonitor(page) {
     } catch (e) {}
 }
 
-// ═══════════════════════════════════════════════════════════════
-// حقن البيانات (يستخدم Session Token هنا فقط - نفس Golden Goal)
-// ═══════════════════════════════════════════════════════════════
-async function injectData(page, sessionToken, userId, lobbyId) {
-    await page.evaluate((sessionToken, userId, groupId, lobbyId) => {
+async function injectData(page, token, userId, lobbyId) {
+    await page.evaluate((token, userId, groupId, lobbyId) => {
         window.Gamepad = {
             _listeners: {},
             on: function(e, cb) { if (!this._listeners[e]) this._listeners[e] = []; this._listeners[e].push(cb); },
@@ -511,34 +528,35 @@ async function injectData(page, sessionToken, userId, lobbyId) {
                 } catch (e) {}
             }
         };
-        // استخدام Session Token هنا ضروري جداً
-        const userData = { platform: 'android', contextType: 'group', contextID: groupId.toString(), clientToken: sessionToken, expSessionToken: sessionToken, externalLink: '', launchData: '', userId: userId, lobbyId: lobbyId };
+        const userData = { platform: 'android', contextType: 'group', contextID: groupId.toString(), clientToken: token, expSessionToken: token, externalLink: '', launchData: '', userId: userId, lobbyId: lobbyId };
         window.postMessage({ type: 'setUserData', args: userData }, '*');
         window.Gamepad.localEmit('setUserData', userData);
         window.Gamepad.emit('setUserData', userData);
-    }, sessionToken, userId, GROUP_ID, lobbyId);
+    }, token, userId, GROUP_ID, lobbyId);
 }
 
 // ═══════════════════════════════════════════════════════════════
-// النقرات (خاصة بـ XO)
+// النقر (XO Battles)
 // ═══════════════════════════════════════════════════════════════
-async function clickSequence(page, clicks) {
-    for (let i = 0; i < clicks.length; i++) {
-        await page.mouse.click(clicks[i].x, clicks[i].y);
-        if (i < clicks.length - 1) await sleep(DELAY_BETWEEN_CLICKS);
+async function performClicks(page, accountName, clicks) {
+    try {
+        for (let i = 0; i < clicks.length; i++) {
+            const { x, y } = clicks[i];
+            await page.mouse.click(x, y, { delay: 10 });
+            if (i < clicks.length - 1) await sleep(DELAY_BETWEEN_CLICKS);
+        }
+    } catch (e) {
+        console.error(`[${accountName}] خطأ نقر:`, e.message);
     }
 }
 
 async function performFullCycle(pageGuest, pageHost) {
-    await clickSequence(pageGuest, CLICKS_GUEST);
-    await sleep(DELAY_AFTER_GUEST);
-    await clickSequence(pageHost, CLICKS_HOST);
-    await sleep(DELAY_AFTER_HOST);
+    await Promise.all([
+        performClicks(pageGuest, "الضيف", CLICKS_GUEST).then(() => sleep(DELAY_AFTER_GUEST)),
+        performClicks(pageHost,  "المنشئ", CLICKS_HOST).then(() => sleep(DELAY_AFTER_HOST))
+    ]);
 }
 
-// ═══════════════════════════════════════════════════════════════
-// انتظار بدء ونهاية اللعبة
-// ═══════════════════════════════════════════════════════════════
 async function waitForGameStart(page1, page2, maxWait) {
     console.log(`⏳ انتظار بدء اللعبة...`);
     const start = Date.now();
@@ -573,7 +591,7 @@ async function waitForGameEnd(page1, page2, maxWait) {
             if (m2 && !m2.connected && m2.disconnectCount >= 1) {
                 const gameTime = ((Date.now() - start) / 1000).toFixed(1);
                 console.log(`🏆 انتهت اللعبة (${cycles} دورة، ${gameTime}s)`);
-                return { ended: true, cycles, gameTime: parseFloat(gameTime) };
+                return { ended: true, drags: cycles, gameTime: parseFloat(gameTime) };
             }
         }
 
@@ -590,35 +608,24 @@ async function waitForGameEnd(page1, page2, maxWait) {
     }
     const gameTime = ((Date.now() - start) / 1000).toFixed(1);
     console.log(`⏹️ انتهت المدة (${cycles} دورة، ${gameTime}s)`);
-    return { ended: false, cycles, gameTime: parseFloat(gameTime) };
+    return { ended: false, drags: cycles, gameTime: parseFloat(gameTime) };
 }
 
-// ═══════════════════════════════════════════════════════════════
-// لعب جولة واحدة (تم تمرير التوكنات بشكل صحيح)
-// ═══════════════════════════════════════════════════════════════
-async function playOneRound(ctx, lobbyId) {
-    const page1 = ctx.page1;
-    const page2 = ctx.page2;
-
+async function playOneRound(page1, page2, lobbyId) {
     const T = { s: Date.now() };
     const lap = (k) => { T[k] = Date.now(); };
     const d = (a, b) => ((T[b] - T[a]) / 1000).toFixed(1) + 's';
 
     console.log(`🌐 توجيه الصفحات للوبي ${lobbyId}...`);
-    const lobbyEntryTime = Date.now();
-    
-    // هنا نستخدم التوكن الأساسي لتجنب 401
-    const navResults = await Promise.allSettled([
+    await Promise.all([
         navigateToLobby(page1, TOKEN_HOST, lobbyId),
         navigateToLobby(page2, TOKEN_GUEST, lobbyId)
     ]);
     lap('nav');
-
-    if (navResults.some(r => r.status === 'rejected')) {
-        console.log(`⚠️ فشل توجيه صفحة`);
-        return { started: false, reason: 'nav_failed' };
-    }
     await sleep(WAIT_AFTER_NAVIGATE);
+
+    const lobbyEntryTime = Date.now();
+    console.log(`⏱️ [قياس] بدأ من لحظة الدخول للوبي`);
 
     console.log(`🚪 انضمام الضيف...`);
     await joinLobby(TOKEN_GUEST, lobbyId, "الضيف");
@@ -645,15 +652,14 @@ async function playOneRound(ctx, lobbyId) {
     await sleep(WAIT_AFTER_CLOSE);
 
     console.log(`💉 حقن البيانات...`);
-    // هنا نستخدم توكن الجلسة (sessionHost/sessionGuest) لأن اللعبة تتطلبه
     await Promise.all([
-        injectData(page1, ctx.sessionHost, USER_ID_HOST, lobbyId),
-        injectData(page2, ctx.sessionGuest, USER_ID_GUEST, lobbyId)
+        injectData(page1, TOKEN_HOST, USER_ID_HOST, lobbyId),
+        injectData(page2, TOKEN_GUEST, USER_ID_GUEST, lobbyId)
     ]);
     lap('inject');
     await sleep(WAIT_AFTER_INJECT);
 
-    await Promise.all([resetMonitor(page1), resetMonitor(page2)]);
+    await Promise.all([ resetMonitor(page1), resetMonitor(page2) ]);
 
     const startResult = await waitForGameStart(page1, page2, MAX_WAIT_START);
     lap('ws');
@@ -671,21 +677,22 @@ async function playOneRound(ctx, lobbyId) {
     const totalTime = ((gameEndTime - lobbyEntryTime) / 1000).toFixed(1);
     lap('end');
 
+    let vids = '-';
+    try { vids = await page2.evaluate(() => window.__videosSkipped || 0); } catch (e) {}
+
     console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
     console.log(`⏱️ الأزمنة: تحميل=${d('s','nav')} | →close=${d('nav','close')} | close→حقن=${d('close','inject')} | حقن→WS=${d('inject','ws')}`);
-    console.log(`🎮 ⏱️  زمن اللعب الفعلي: ${pureGameTime}s`);
-    console.log(`🏁 ⏱️  الوقت الكلي: ${totalTime}s`);
+    console.log(`🎮 ⏱️  زمن الجولة الفعلي (من اتصال WS حتى انفصاله): ${pureGameTime}s`);
+    console.log(`🏁 ⏱️  الوقت الكلي من الدخول للوبي: ${totalTime}s`);
+    console.log(`🎬 فيديوهات مُسرَّعة: ${vids}`);
     console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
 
-    if (result.ended && result.cycles < MIN_CYCLES_FOR_REAL_GAME) {
+    if (result.ended && result.drags < MIN_DRAGS_FOR_REAL_GAME) {
         return { started: false, reason: 'too_short', totalTime, pureGameTime: parseFloat(pureGameTime) };
     }
-    return { started: true, ended: result.ended, cycles: result.cycles, totalTime, pureGameTime: parseFloat(pureGameTime) };
+    return { started: true, ended: result.ended, drags: result.drags, totalTime, pureGameTime: parseFloat(pureGameTime) };
 }
 
-// ═══════════════════════════════════════════════════════════════
-// RunContext
-// ═══════════════════════════════════════════════════════════════
 class RunContext {
     constructor() {
         this.browser = null; this.tempDir = null;
@@ -758,11 +765,6 @@ class RunContext {
         await this.page1.setUserAgent(UA);
         await this.page2.setUserAgent(UA);
 
-        for (const [p, name] of [[this.page1, 'p1'], [this.page2, 'p2']]) {
-            p.on('pageerror', e => console.log(`[${name}] ❌ ${e.message}`));
-            p.on('console', m => { if (m.type() === 'error') console.log(`[${name}] ⚠️ ${m.text().slice(0, 150)}`); });
-        }
-
         await installTimeAccelerator(this.page1, TIME_SCALE);
         await installTimeAccelerator(this.page2, TIME_SCALE);
         await installWebSocketMonitor(this.page1);
@@ -774,8 +776,8 @@ class RunContext {
     async cleanup() {
         if (this.sessionHost) try { await deleteSession(TOKEN_HOST, this.sessionHost); } catch (e) {}
         if (this.sessionGuest) try { await deleteSession(TOKEN_GUEST, this.sessionGuest); } catch (e) {}
-        try { if (this.browser) await this.browser.close(); } catch (e) {}
         if (this.tempDir) deleteTempDir(this.tempDir);
+        try { if (this.browser) await this.browser.close(); } catch (e) {}
     }
 
     async softRestart() {
@@ -789,9 +791,6 @@ class RunContext {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════
-// الدورة الرئيسية
-// ═══════════════════════════════════════════════════════════════
 async function runForever() {
     const ctx = new RunContext();
     await ctx.init();
@@ -814,7 +813,6 @@ async function runForever() {
     });
 
     console.log("\n========== فتح الصفحات الرئيسية ==========");
-    // استخدام التوكن الأساسي هنا (مثل Golden Goal)
     await Promise.all([
         navigateToMainPage(ctx.page1, TOKEN_HOST),
         navigateToMainPage(ctx.page2, TOKEN_GUEST)
@@ -836,7 +834,7 @@ async function runForever() {
         const min = Math.min(...gameTimes);
         const max = Math.max(...gameTimes);
         const elapsed = ((Date.now() - sessionStart) / 1000).toFixed(0);
-        console.log(`📊 إحصائيات الجولات — عدد=${gameTimes.length} | آخر=${gameTimes[gameTimes.length-1].toFixed(1)}s | متوسط=${avg.toFixed(1)}s | أسرع=${min.toFixed(1)}s | أبطأ=${max.toFixed(1)}s | مجموع=${sum.toFixed(0)}s | مدة الجلسة=${elapsed}s`);
+        console.log(`📊 إحصائيات — عدد=${gameTimes.length} | آخر=${gameTimes[gameTimes.length-1].toFixed(1)}s | متوسط=${avg.toFixed(1)}s | أسرع=${min.toFixed(1)}s | أبطأ=${max.toFixed(1)}s | مجموع=${sum.toFixed(0)}s | مدة الجلسة=${elapsed}s`);
     }
 
     function printFinalStats() {
@@ -861,7 +859,6 @@ async function runForever() {
 
     const softRestartAndReopen = async () => {
         await ctx.softRestart();
-        // هنا أيضاً نستخدم التوكن الأساسي
         await Promise.all([
             navigateToMainPage(ctx.page1, TOKEN_HOST),
             navigateToMainPage(ctx.page2, TOKEN_GUEST)
@@ -892,7 +889,7 @@ async function runForever() {
             round++;
             console.log(`\n══════════ الجولة ${round} (${wins} فوز) - لوبي ${lobbyId} ══════════`);
 
-            const result = await playOneRound(ctx, lobbyId);
+            const result = await playOneRound(ctx.page1, ctx.page2, lobbyId);
 
             if (result.reason === 'stranger_in_lobby') {
                 console.log(`🔁 لوبي ملوّث بغريب → إنشاء لوبي جديد مباشرة`);
