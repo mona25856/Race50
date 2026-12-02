@@ -32,16 +32,16 @@ const END_CONFIRM_WAIT = 2500;
 const MIN_CYCLES_FOR_REAL_GAME = 3;
 const VERIFY_MEMBERS_DELAY = 800;
 
-// ─── تسريع الوقت (XO لا يحتوي فيديوهات، لذا التخطي معطل) ───
+// ─── تسريع الوقت (XO لا يحتوي فيديوهات) ───
 const SKIP_VIDEOS = false;
 const TIME_SCALE = 3;
 
 // ═══════════════════════════════════════════════════════════════
-// إعدادات لعبة XO (تأكد من تحديث الإصدار إذا لزم الأمر)
+// إعدادات لعبة XO (تم تحديث الإصدار إلى 5.3.3)
 // ═══════════════════════════════════════════════════════════════
 const EXPERIENCE_ID = 6;
 const LOBBY_TYPE_ID = 5;
-const EXPERIENCE_BUILD_VERSION = "5.3.3"; // ⬅️ غيّرها هنا إذا كان هناك تحديث جديد للعبة
+const EXPERIENCE_BUILD_VERSION = "5.3.3"; // ⬅️ تم التحديث هنا
 const EXPERIENCE_PATH = `/experience/xo_battles/${EXPERIENCE_BUILD_VERSION}/index.html`;
 const LOBBY_DISPLAY_NAME = "❌ XO Battles";
 
@@ -350,11 +350,11 @@ async function createLobbySmart(token, oldLobbyId = null) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// المتصفح (يستخدم Session Token الآن)
+// المتصفح (نفس توزيع Golden Goal تماماً)
 // ═══════════════════════════════════════════════════════════════
-async function navigateToLobby(page, sessionToken, lobbyId) {
+async function navigateToLobby(page, token, lobbyId) {
     await page.setExtraHTTPHeaders({
-        'Authorization': `Bearer ${sessionToken}`,
+        'Authorization': `Bearer ${token}`, // التوكن الأساسي هنا
         'Origin': 'https://experiences.wolfservices.production.wolf.live',
         'X-Requested-With': 'com.palringo.android'
     });
@@ -362,9 +362,9 @@ async function navigateToLobby(page, sessionToken, lobbyId) {
     await page.goto(url, { waitUntil: 'networkidle2', timeout: 60000 });
 }
 
-async function navigateToMainPage(page, sessionToken) {
+async function navigateToMainPage(page, token) {
     await page.setExtraHTTPHeaders({
-        'Authorization': `Bearer ${sessionToken}`,
+        'Authorization': `Bearer ${token}`, // التوكن الأساسي هنا
         'Origin': 'https://experiences.wolfservices.production.wolf.live',
         'X-Requested-With': 'com.palringo.android'
     });
@@ -373,7 +373,7 @@ async function navigateToMainPage(page, sessionToken) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// ⏩ مُسرِّع الوقت (مع إصلاح new Date())
+// ⏩ مُسرِّع الوقت
 // ═══════════════════════════════════════════════════════════════
 async function installTimeAccelerator(page, scale = TIME_SCALE) {
     if (scale <= 1) return;
@@ -419,15 +419,9 @@ async function installTimeAccelerator(page, scale = TIME_SCALE) {
     }, scale);
 }
 
-// ═══════════════════════════════════════════════════════════════
-// تسريع الفيديوهات (اختياري)
-// ═══════════════════════════════════════════════════════════════
 async function installVideoSkip(page) {
     if (!SKIP_VIDEOS) return;
-    await page.evaluateOnNewDocument(() => {
-        // نفس كود تسريع الفيديو...
-        // (تم اختصاره هنا لأن XO لا يستخدمه، لكنه موجود في حال احتجته)
-    });
+    // ...
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -494,7 +488,7 @@ async function resetMonitor(page) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// حقن البيانات (يستخدم Session Token الآن)
+// حقن البيانات (يستخدم Session Token هنا فقط - نفس Golden Goal)
 // ═══════════════════════════════════════════════════════════════
 async function injectData(page, sessionToken, userId, lobbyId) {
     await page.evaluate((sessionToken, userId, groupId, lobbyId) => {
@@ -517,6 +511,7 @@ async function injectData(page, sessionToken, userId, lobbyId) {
                 } catch (e) {}
             }
         };
+        // استخدام Session Token هنا ضروري جداً
         const userData = { platform: 'android', contextType: 'group', contextID: groupId.toString(), clientToken: sessionToken, expSessionToken: sessionToken, externalLink: '', launchData: '', userId: userId, lobbyId: lobbyId };
         window.postMessage({ type: 'setUserData', args: userData }, '*');
         window.Gamepad.localEmit('setUserData', userData);
@@ -599,7 +594,7 @@ async function waitForGameEnd(page1, page2, maxWait) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// لعب جولة واحدة (تم التعديل لاستقبال ctx)
+// لعب جولة واحدة (تم تمرير التوكنات بشكل صحيح)
 // ═══════════════════════════════════════════════════════════════
 async function playOneRound(ctx, lobbyId) {
     const page1 = ctx.page1;
@@ -612,9 +607,10 @@ async function playOneRound(ctx, lobbyId) {
     console.log(`🌐 توجيه الصفحات للوبي ${lobbyId}...`);
     const lobbyEntryTime = Date.now();
     
+    // هنا نستخدم التوكن الأساسي لتجنب 401
     const navResults = await Promise.allSettled([
-        navigateToLobby(page1, ctx.sessionHost, lobbyId),
-        navigateToLobby(page2, ctx.sessionGuest, lobbyId)
+        navigateToLobby(page1, TOKEN_HOST, lobbyId),
+        navigateToLobby(page2, TOKEN_GUEST, lobbyId)
     ]);
     lap('nav');
 
@@ -649,6 +645,7 @@ async function playOneRound(ctx, lobbyId) {
     await sleep(WAIT_AFTER_CLOSE);
 
     console.log(`💉 حقن البيانات...`);
+    // هنا نستخدم توكن الجلسة (sessionHost/sessionGuest) لأن اللعبة تتطلبه
     await Promise.all([
         injectData(page1, ctx.sessionHost, USER_ID_HOST, lobbyId),
         injectData(page2, ctx.sessionGuest, USER_ID_GUEST, lobbyId)
@@ -817,10 +814,10 @@ async function runForever() {
     });
 
     console.log("\n========== فتح الصفحات الرئيسية ==========");
-    // تم التعديل لاستخدام توكن الجلسة
+    // استخدام التوكن الأساسي هنا (مثل Golden Goal)
     await Promise.all([
-        navigateToMainPage(ctx.page1, ctx.sessionHost),
-        navigateToMainPage(ctx.page2, ctx.sessionGuest)
+        navigateToMainPage(ctx.page1, TOKEN_HOST),
+        navigateToMainPage(ctx.page2, TOKEN_GUEST)
     ]);
     await sleep(1500);
 
@@ -864,10 +861,10 @@ async function runForever() {
 
     const softRestartAndReopen = async () => {
         await ctx.softRestart();
-        // استخدام توكن الجلسة هنا بعد إعادة التشغيل
+        // هنا أيضاً نستخدم التوكن الأساسي
         await Promise.all([
-            navigateToMainPage(ctx.page1, ctx.sessionHost),
-            navigateToMainPage(ctx.page2, ctx.sessionGuest)
+            navigateToMainPage(ctx.page1, TOKEN_HOST),
+            navigateToMainPage(ctx.page2, TOKEN_GUEST)
         ]);
         await sleep(1500);
     };
@@ -895,7 +892,6 @@ async function runForever() {
             round++;
             console.log(`\n══════════ الجولة ${round} (${wins} فوز) - لوبي ${lobbyId} ══════════`);
 
-            // تم تمرير ctx هنا
             const result = await playOneRound(ctx, lobbyId);
 
             if (result.reason === 'stranger_in_lobby') {
