@@ -1,3 +1,4 @@
+
 // check-wolf.js
 import puppeteer from 'puppeteer';
 import path from 'path';
@@ -36,17 +37,31 @@ const SKIP_VIDEOS = true;
 const TIME_SCALE = 3;
 
 // ═══════════════════════════════════════════════════════════════
-// إعدادات Ludo
+// إعدادات XO Battles
 // ═══════════════════════════════════════════════════════════════
-const EXPERIENCE_ID = 10;
-const LOBBY_TYPE_ID = 15;
-const EXPERIENCE_BUILD_VERSION = "5.4.1";
-const EXPERIENCE_PATH = `/experience/ludo/${EXPERIENCE_BUILD_VERSION}/index.html`;
-const LOBBY_DISPLAY_NAME = "ㅤ🎲 Ludo ㅤ";
+const EXPERIENCE_ID = 6;
+const LOBBY_TYPE_ID = 5;
+const EXPERIENCE_BUILD_VERSION = "5.3.3";
+const EXPERIENCE_PATH = `/experience/xo_battles/${EXPERIENCE_BUILD_VERSION}/index.html`;
+const LOBBY_DISPLAY_NAME = "ㅤ❌⭕ XO Battles ㅤ";
 
-const GUEST_CLICK_X = 419;
-const GUEST_CLICK_Y = 638;
-const GUEST_CLICK_INTERVAL = 2000; // كل ثانيتين
+// ═══════════════════════════════════════════════════════════════
+// النقرات (XO Battles)
+// ═══════════════════════════════════════════════════════════════
+const CLICKS_GUEST = [
+    { x: 200, y: 271 },
+    { x: 200, y: 338 },
+    { x: 200, y: 390 }
+];
+const CLICKS_HOST = [
+    { x: 353, y: 350 },
+    { x: 360, y: 397 },
+    { x: 312, y: 389 }
+];
+const DELAY_BETWEEN_CLICKS = 40;
+const DELAY_AFTER_GUEST = 60;
+const DELAY_AFTER_HOST = 100;
+const TARGET_CYCLE_MS = 500;
 
 const baseHeaders = {
     "Host": "experience.palringo.com",
@@ -261,31 +276,20 @@ async function rematchLobby(token, lobbyId) {
 async function joinLobby(token, lobbyId, accountName = "guest") {
     const headers = { ...baseHeaders, "authorization": `Bearer ${token}` };
     const body = JSON.stringify({ data: "", playerIp: "0.0.0.0" });
-    
-    for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-            const res = await fetch(`https://experience.palringo.com/lobby/id/${lobbyId}/user`, {
-                method: "POST", headers, body
-            });
-            
-            if (res.status === 200) {
-                console.log(`✅ [${accountName}] انضم إلى ${lobbyId} بنجاح`);
-                return true;
-            }
-            
-            console.log(`⚠️ [${accountName}] فشل الانضمام (محاولة ${attempt}): ${res.status}`);
-            
-            if (res.status === 403 || res.status === 404) {
-                await sleep(1500);
-            } else {
-                break;
-            }
-        } catch (e) {
-            console.error(`❌ [${accountName}] joinLobby:`, e.message);
-            await sleep(1500);
+    try {
+        const res = await fetch(`https://experience.palringo.com/lobby/id/${lobbyId}/user`, {
+            method: "POST", headers, body
+        });
+        if (res.status === 200) {
+            console.log(`✅ [${accountName}] انضم إلى ${lobbyId}`);
+            return true;
         }
+        console.log(`⚠️ [${accountName}] فشل الانضمام: ${res.status}`);
+        return false;
+    } catch (e) {
+        console.error(`❌ [${accountName}] joinLobby:`, e.message);
+        return false;
     }
-    return false;
 }
 
 async function createLobbySmart(token, oldLobbyId = null) {
@@ -533,29 +537,36 @@ async function injectData(page, token, userId, lobbyId) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// النقر (Ludo)
+// النقر (XO Battles)
 // ═══════════════════════════════════════════════════════════════
-async function clickGuest(page) {
+async function performClicks(page, accountName, clicks) {
     try {
-        // النقر عبر CDP لضمان استجابة Unity
-        const client = await page.target().createCDPSession();
-        await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: GUEST_CLICK_X, y: GUEST_CLICK_Y });
-        await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: GUEST_CLICK_X, y: GUEST_CLICK_Y, button: 'left', clickCount: 1 });
-        await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: GUEST_CLICK_X, y: GUEST_CLICK_Y, button: 'left', clickCount: 1 });
-        console.log(`🖱️ [الضيف] تم النقر على (${GUEST_CLICK_X}, ${GUEST_CLICK_Y})`);
+        for (let i = 0; i < clicks.length; i++) {
+            const { x, y } = clicks[i];
+            await page.mouse.click(x, y, { delay: 10 });
+            if (i < clicks.length - 1) await sleep(DELAY_BETWEEN_CLICKS);
+        }
     } catch (e) {
-        console.error(`❌ خطأ في نقر الضيف:`, e.message);
+        console.error(`[${accountName}] خطأ نقر:`, e.message);
     }
 }
 
-async function waitForGameStart(pageGuest, maxWait) {
-    console.log(`⏳ انتظار بدء اللعبة (مراقبة الضيف)...`);
+async function performFullCycle(pageGuest, pageHost) {
+    await Promise.all([
+        performClicks(pageGuest, "الضيف", CLICKS_GUEST).then(() => sleep(DELAY_AFTER_GUEST)),
+        performClicks(pageHost,  "المنشئ", CLICKS_HOST).then(() => sleep(DELAY_AFTER_HOST))
+    ]);
+}
+
+async function waitForGameStart(page1, page2, maxWait) {
+    console.log(`⏳ انتظار بدء اللعبة...`);
     const start = Date.now();
     while (Date.now() - start < maxWait) {
-        const m = await getMonitor(pageGuest);
+        const [m1, m2] = await Promise.all([getMonitor(page1), getMonitor(page2)]);
+        const m = m1?.connectCount > 0 ? m1 : (m2?.connectCount > 0 ? m2 : null);
         if (m && m.connected && m.connectCount >= 1) {
             const wt = ((Date.now() - start) / 1000).toFixed(1);
-            console.log(`✅ بدأت بعد ${wt}s (من متصفح الضيف)`);
+            console.log(`✅ بدأت بعد ${wt}s`);
             return { started: true, waitTime: parseFloat(wt) };
         }
         await sleep(POLL_INTERVAL);
@@ -564,20 +575,20 @@ async function waitForGameStart(pageGuest, maxWait) {
     return { started: false, waitTime: null };
 }
 
-async function waitForGameEnd(pageGuest, maxWait) {
-    console.log(`🎮 اللعب حتى النهاية (مراقبة الضيف)...`);
+async function waitForGameEnd(page1, page2, maxWait) {
+    console.log(`🎮 اللعب حتى النهاية...`);
     const start = Date.now();
     let cycles = 0;
+    let lastCycleTime = 0;
     let inFlight = false;
 
     while (Date.now() - start < maxWait) {
-        const m = await getMonitor(pageGuest);
+        const m = await getMonitor(page1);
         if (!m) { await sleep(80); continue; }
 
-        // التحقق من انتهاء اللعبة من متصفح الضيف
         if (!m.connected && m.disconnectCount >= 1) {
             await sleep(END_CONFIRM_WAIT);
-            const m2 = await getMonitor(pageGuest);
+            const m2 = await getMonitor(page1);
             if (m2 && !m2.connected && m2.disconnectCount >= 1) {
                 const gameTime = ((Date.now() - start) / 1000).toFixed(1);
                 console.log(`🏆 انتهت اللعبة (${cycles} دورة، ${gameTime}s)`);
@@ -585,14 +596,13 @@ async function waitForGameEnd(pageGuest, maxWait) {
             }
         }
 
-        // الضغط المتكرر
         if (m.connected && !inFlight) {
             const now = Date.now();
-            if (now - (global.lastGuestClickTime || 0) >= GUEST_CLICK_INTERVAL) {
-                global.lastGuestClickTime = now;
+            if (now - lastCycleTime >= TARGET_CYCLE_MS) {
+                lastCycleTime = now;
                 cycles++;
                 inFlight = true;
-                clickGuest(pageGuest).finally(() => { inFlight = false; });
+                performFullCycle(page2, page1).finally(() => { inFlight = false; });
             }
         }
         await sleep(80);
@@ -619,12 +629,7 @@ async function playOneRound(page1, page2, lobbyId) {
     console.log(`⏱️ [قياس] بدأ من لحظة الدخول للوبي`);
 
     console.log(`🚪 انضمام الضيف...`);
-    const joined = await joinLobby(TOKEN_GUEST, lobbyId, "الضيف");
-    if (!joined) {
-        console.log(`🛑 فشل انضمام الضيف تماماً. إلغاء الجولة وإنشاء غرفة جديدة.`);
-        await leaveFromBothAccounts(lobbyId);
-        return { started: false, reason: 'guest_join_failed' };
-    }
+    await joinLobby(TOKEN_GUEST, lobbyId, "الضيف");
     await sleep(WAIT_AFTER_JOIN);
 
     console.log(`🔎 التحقق من أعضاء اللوبي...`);
@@ -657,8 +662,7 @@ async function playOneRound(page1, page2, lobbyId) {
 
     await Promise.all([ resetMonitor(page1), resetMonitor(page2) ]);
 
-    // نراقب بدء اللعبة من صفحة الضيف فقط
-    const startResult = await waitForGameStart(page2, MAX_WAIT_START);
+    const startResult = await waitForGameStart(page1, page2, MAX_WAIT_START);
     lap('ws');
     if (!startResult.started) {
         const totalTime = ((Date.now() - lobbyEntryTime) / 1000).toFixed(1);
@@ -666,14 +670,8 @@ async function playOneRound(page1, page2, lobbyId) {
         return { started: false, reason: 'no_ws', totalTime };
     }
 
-    // إغلاق متصفح المنشئ بعد 5 ثوانٍ من بدء اللعبة
-    console.log(`🔌 إغلاق متصفح المنشئ (بعد 5 ثوانٍ)...`);
-    setTimeout(async () => {
-        try { await page1.browser().close(); } catch(e) {}
-    }, 5000);
-
     const gameStartTime = Date.now();
-    const result = await waitForGameEnd(page2, MAX_PLAY_TIME);
+    const result = await waitForGameEnd(page1, page2, MAX_PLAY_TIME);
     const gameEndTime = Date.now();
 
     const pureGameTime = ((gameEndTime - gameStartTime) / 1000).toFixed(1);
@@ -710,15 +708,12 @@ class RunContext {
         this.browser = await puppeteer.launch({
             headless: 'new',
             userDataDir: this.tempDir,
-            // 🔥 الحل لمشكلة الإحداثيات: إزالة واجهة المستخدم لضمان دقة 600x600
             args: [
                 '--disable-web-security', '--no-sandbox', '--disable-setuid-sandbox',
                 '--window-size=600,600', '--disable-session-crashed-bubble',
                 '--disable-features=TranslateUI', '--disable-dev-shm-usage',
                 '--autoplay-policy=no-user-gesture-required',
-                '--mute-audio',
-                '--app=data:text/html,<style>body{margin:0}</style>', // يفتح كتطبيق بدون شريط عنوان
-                '--hide-scrollbars'
+                '--mute-audio'
             ]
         });
         await this.recreateSessions();
@@ -766,7 +761,6 @@ class RunContext {
         this.page1 = await this.ctx1.newPage();
         this.page2 = await this.ctx2.newPage();
 
-        // إجبار المتصفح على مقاس 600x600 بالضبط
         await this.page1.setViewport({ width: 600, height: 600 });
         await this.page2.setViewport({ width: 600, height: 600 });
         await this.page1.setUserAgent(UA);
@@ -935,8 +929,6 @@ async function runForever() {
             await sleep(MIN_WAIT_AFTER_DISCONNECT);
             console.log(`\n🔄 تجهيز الجولة ${round + 1}...`);
 
-            // إعادة إنشاء لوبي جديد مع تجديد الصفحات (لأن المنشئ أُغلق)
-            await ctx.recreatePages();
             const setup = await createLobbySmart(TOKEN_HOST, lobbyId);
             if (!setup) {
                 const fresh = await createLobbySmart(TOKEN_HOST, null);
