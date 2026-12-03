@@ -261,20 +261,32 @@ async function rematchLobby(token, lobbyId) {
 async function joinLobby(token, lobbyId, accountName = "guest") {
     const headers = { ...baseHeaders, "authorization": `Bearer ${token}` };
     const body = JSON.stringify({ data: "", playerIp: "0.0.0.0" });
-    try {
-        const res = await fetch(`https://experience.palringo.com/lobby/id/${lobbyId}/user`, {
-            method: "POST", headers, body
-        });
-        if (res.status === 200) {
-            console.log(`✅ [${accountName}] انضم إلى ${lobbyId}`);
-            return true;
+    
+    // محاولة الانضمام 3 مرات
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            const res = await fetch(`https://experience.palringo.com/lobby/id/${lobbyId}/user`, {
+                method: "POST", headers, body
+            });
+            
+            if (res.status === 200) {
+                console.log(`✅ [${accountName}] انضم إلى ${lobbyId} بنجاح`);
+                return true;
+            }
+            
+            console.log(`⚠️ [${accountName}] فشل الانضمام (محاولة ${attempt}): ${res.status}`);
+            
+            if (res.status === 403 || res.status === 404) {
+                await sleep(1500);
+            } else {
+                break;
+            }
+        } catch (e) {
+            console.error(`❌ [${accountName}] joinLobby:`, e.message);
+            await sleep(1500);
         }
-        console.log(`⚠️ [${accountName}] فشل الانضمام: ${res.status}`);
-        return false;
-    } catch (e) {
-        console.error(`❌ [${accountName}] joinLobby:`, e.message);
-        return false;
     }
+    return false;
 }
 
 async function createLobbySmart(token, oldLobbyId = null) {
@@ -613,7 +625,12 @@ async function playOneRound(page1, page2, lobbyId) {
     console.log(`⏱️ [قياس] بدأ من لحظة الدخول للوبي`);
 
     console.log(`🚪 انضمام الضيف...`);
-    await joinLobby(TOKEN_GUEST, lobbyId, "الضيف");
+    const joined = await joinLobby(TOKEN_GUEST, lobbyId, "الضيف");
+    if (!joined) {
+        console.log(`🛑 فشل انضمام الضيف تماماً. إلغاء الجولة وإنشاء غرفة جديدة.`);
+        await leaveFromBothAccounts(lobbyId);
+        return { started: false, reason: 'guest_join_failed' };
+    }
     await sleep(WAIT_AFTER_JOIN);
 
     console.log(`🔎 التحقق من أعضاء اللوبي...`);
