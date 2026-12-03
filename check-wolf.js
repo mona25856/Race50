@@ -262,7 +262,6 @@ async function joinLobby(token, lobbyId, accountName = "guest") {
     const headers = { ...baseHeaders, "authorization": `Bearer ${token}` };
     const body = JSON.stringify({ data: "", playerIp: "0.0.0.0" });
     
-    // محاولة الانضمام 3 مرات
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
             const res = await fetch(`https://experience.palringo.com/lobby/id/${lobbyId}/user`, {
@@ -538,19 +537,25 @@ async function injectData(page, token, userId, lobbyId) {
 // ═══════════════════════════════════════════════════════════════
 async function clickGuest(page) {
     try {
-        await page.mouse.click(GUEST_CLICK_X, GUEST_CLICK_Y, { delay: 10 });
-    } catch (e) {}
+        // النقر عبر CDP لضمان استجابة Unity
+        const client = await page.target().createCDPSession();
+        await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: GUEST_CLICK_X, y: GUEST_CLICK_Y });
+        await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: GUEST_CLICK_X, y: GUEST_CLICK_Y, button: 'left', clickCount: 1 });
+        await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: GUEST_CLICK_X, y: GUEST_CLICK_Y, button: 'left', clickCount: 1 });
+        console.log(`🖱️ [الضيف] تم النقر على (${GUEST_CLICK_X}, ${GUEST_CLICK_Y})`);
+    } catch (e) {
+        console.error(`❌ خطأ في نقر الضيف:`, e.message);
+    }
 }
 
-async function waitForGameStart(page1, page2, maxWait) {
-    console.log(`⏳ انتظار بدء اللعبة...`);
+async function waitForGameStart(pageGuest, maxWait) {
+    console.log(`⏳ انتظار بدء اللعبة (مراقبة الضيف)...`);
     const start = Date.now();
     while (Date.now() - start < maxWait) {
-        const [m1, m2] = await Promise.all([getMonitor(page1), getMonitor(page2)]);
-        const m = m1?.connectCount > 0 ? m1 : (m2?.connectCount > 0 ? m2 : null);
+        const m = await getMonitor(pageGuest);
         if (m && m.connected && m.connectCount >= 1) {
             const wt = ((Date.now() - start) / 1000).toFixed(1);
-            console.log(`✅ بدأت بعد ${wt}s`);
+            console.log(`✅ بدأت بعد ${wt}s (من متصفح الضيف)`);
             return { started: true, waitTime: parseFloat(wt) };
         }
         await sleep(POLL_INTERVAL);
@@ -559,28 +564,20 @@ async function waitForGameStart(page1, page2, maxWait) {
     return { started: false, waitTime: null };
 }
 
-async function waitForGameEnd(page1, page2, maxWait) {
-    console.log(`🎮 اللعب حتى النهاية...`);
+async function waitForGameEnd(pageGuest, maxWait) {
+    console.log(`🎮 اللعب حتى النهاية (مراقبة الضيف)...`);
     const start = Date.now();
     let cycles = 0;
     let inFlight = false;
-    let guestClicksDone = false;
-    
-    // إغلاق المنشئ بعد 5 ثوانٍ
-    setTimeout(async () => {
-        try {
-            console.log(`🔌 إغلاق متصفح المنشئ (بعد 5 ثوانٍ)...`);
-            await page1.browser().close();
-        } catch(e) {}
-    }, 5000);
 
     while (Date.now() - start < maxWait) {
-        const m = await getMonitor(page2); // نراقب صفحة الضيف
+        const m = await getMonitor(pageGuest);
         if (!m) { await sleep(80); continue; }
 
+        // التحقق من انتهاء اللعبة من متصفح الضيف
         if (!m.connected && m.disconnectCount >= 1) {
             await sleep(END_CONFIRM_WAIT);
-            const m2 = await getMonitor(page2);
+            const m2 = await getMonitor(pageGuest);
             if (m2 && !m2.connected && m2.disconnectCount >= 1) {
                 const gameTime = ((Date.now() - start) / 1000).toFixed(1);
                 console.log(`🏆 انتهت اللعبة (${cycles} دورة، ${gameTime}s)`);
@@ -588,18 +585,15 @@ async function waitForGameEnd(page1, page2, maxWait) {
             }
         }
 
-        if (m.connected && !guestClicksDone) {
-            guestClicksDone = true;
-            // بدء الضغط المتكرر
-            const interval = setInterval(async () => {
-                const mNow = await getMonitor(page2);
-                if (mNow && mNow.connected) {
-                    await clickGuest(page2);
-                    cycles++;
-                } else {
-                    clearInterval(interval);
-                }
-            }, GUEST_CLICK_INTERVAL);
+        // الضغط المتكرر
+        if (m.connected && !inFlight) {
+            const now = Date.now();
+            if (now - (global.lastGuestClickTime || 0) >= GUEST_CLICK_INTERVAL) {
+                global.lastGuestClickTime = now;
+                cycles++;
+                inFlight = true;
+                clickGuest(pageGuest).finally(() => { inFlight = false; });
+            }
         }
         await sleep(80);
     }
@@ -663,7 +657,8 @@ async function playOneRound(page1, page2, lobbyId) {
 
     await Promise.all([ resetMonitor(page1), resetMonitor(page2) ]);
 
-    const startResult = await waitForGameStart(page1, page2, MAX_WAIT_START);
+    // نراقب بدء اللعبة من صفحة الضيف فقط
+    const startResult = await waitForGameStart(page2, MAX_WAIT_START);
     lap('ws');
     if (!startResult.started) {
         const totalTime = ((Date.now() - lobbyEntryTime) / 1000).toFixed(1);
@@ -671,8 +666,14 @@ async function playOneRound(page1, page2, lobbyId) {
         return { started: false, reason: 'no_ws', totalTime };
     }
 
+    // إغلاق متصفح المنشئ بعد 5 ثوانٍ من بدء اللعبة
+    console.log(`🔌 إغلاق متصفح المنشئ (بعد 5 ثوانٍ)...`);
+    setTimeout(async () => {
+        try { await page1.browser().close(); } catch(e) {}
+    }, 5000);
+
     const gameStartTime = Date.now();
-    const result = await waitForGameEnd(page1, page2, MAX_PLAY_TIME);
+    const result = await waitForGameEnd(page2, MAX_PLAY_TIME);
     const gameEndTime = Date.now();
 
     const pureGameTime = ((gameEndTime - gameStartTime) / 1000).toFixed(1);
@@ -709,12 +710,15 @@ class RunContext {
         this.browser = await puppeteer.launch({
             headless: 'new',
             userDataDir: this.tempDir,
+            // 🔥 الحل لمشكلة الإحداثيات: إزالة واجهة المستخدم لضمان دقة 600x600
             args: [
                 '--disable-web-security', '--no-sandbox', '--disable-setuid-sandbox',
                 '--window-size=600,600', '--disable-session-crashed-bubble',
                 '--disable-features=TranslateUI', '--disable-dev-shm-usage',
                 '--autoplay-policy=no-user-gesture-required',
-                '--mute-audio'
+                '--mute-audio',
+                '--app=data:text/html,<style>body{margin:0}</style>', // يفتح كتطبيق بدون شريط عنوان
+                '--hide-scrollbars'
             ]
         });
         await this.recreateSessions();
@@ -762,6 +766,7 @@ class RunContext {
         this.page1 = await this.ctx1.newPage();
         this.page2 = await this.ctx2.newPage();
 
+        // إجبار المتصفح على مقاس 600x600 بالضبط
         await this.page1.setViewport({ width: 600, height: 600 });
         await this.page2.setViewport({ width: 600, height: 600 });
         await this.page1.setUserAgent(UA);
