@@ -36,31 +36,17 @@ const SKIP_VIDEOS = true;
 const TIME_SCALE = 3;
 
 // ═══════════════════════════════════════════════════════════════
-// إعدادات XO Battles
+// إعدادات Ludo
 // ═══════════════════════════════════════════════════════════════
-const EXPERIENCE_ID = 6;
-const LOBBY_TYPE_ID = 5;
-const EXPERIENCE_BUILD_VERSION = "5.3.3";
-const EXPERIENCE_PATH = `/experience/xo_battles/${EXPERIENCE_BUILD_VERSION}/index.html`;
-const LOBBY_DISPLAY_NAME = "ㅤ❌⭕ XO Battles ㅤ";
+const EXPERIENCE_ID = 10;
+const LOBBY_TYPE_ID = 15;
+const EXPERIENCE_BUILD_VERSION = "5.4.1";
+const EXPERIENCE_PATH = `/experience/ludo/${EXPERIENCE_BUILD_VERSION}/index.html`;
+const LOBBY_DISPLAY_NAME = "ㅤ🎲 Ludo ㅤ";
 
-// ═══════════════════════════════════════════════════════════════
-// النقرات (XO Battles)
-// ═══════════════════════════════════════════════════════════════
-const CLICKS_GUEST = [
-    { x: 200, y: 271 },
-    { x: 200, y: 338 },
-    { x: 200, y: 390 }
-];
-const CLICKS_HOST = [
-    { x: 353, y: 350 },
-    { x: 360, y: 397 },
-    { x: 312, y: 389 }
-];
-const DELAY_BETWEEN_CLICKS = 40;
-const DELAY_AFTER_GUEST = 60;
-const DELAY_AFTER_HOST = 100;
-const TARGET_CYCLE_MS = 500;
+const GUEST_CLICK_X = 419;
+const GUEST_CLICK_Y = 638;
+const GUEST_CLICK_INTERVAL = 2000; // كل ثانيتين
 
 const baseHeaders = {
     "Host": "experience.palringo.com",
@@ -536,25 +522,12 @@ async function injectData(page, token, userId, lobbyId) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// النقر (XO Battles)
+// النقر (Ludo)
 // ═══════════════════════════════════════════════════════════════
-async function performClicks(page, accountName, clicks) {
+async function clickGuest(page) {
     try {
-        for (let i = 0; i < clicks.length; i++) {
-            const { x, y } = clicks[i];
-            await page.mouse.click(x, y, { delay: 10 });
-            if (i < clicks.length - 1) await sleep(DELAY_BETWEEN_CLICKS);
-        }
-    } catch (e) {
-        console.error(`[${accountName}] خطأ نقر:`, e.message);
-    }
-}
-
-async function performFullCycle(pageGuest, pageHost) {
-    await Promise.all([
-        performClicks(pageGuest, "الضيف", CLICKS_GUEST).then(() => sleep(DELAY_AFTER_GUEST)),
-        performClicks(pageHost,  "المنشئ", CLICKS_HOST).then(() => sleep(DELAY_AFTER_HOST))
-    ]);
+        await page.mouse.click(GUEST_CLICK_X, GUEST_CLICK_Y, { delay: 10 });
+    } catch (e) {}
 }
 
 async function waitForGameStart(page1, page2, maxWait) {
@@ -578,16 +551,24 @@ async function waitForGameEnd(page1, page2, maxWait) {
     console.log(`🎮 اللعب حتى النهاية...`);
     const start = Date.now();
     let cycles = 0;
-    let lastCycleTime = 0;
     let inFlight = false;
+    let guestClicksDone = false;
+    
+    // إغلاق المنشئ بعد 5 ثوانٍ
+    setTimeout(async () => {
+        try {
+            console.log(`🔌 إغلاق متصفح المنشئ (بعد 5 ثوانٍ)...`);
+            await page1.browser().close();
+        } catch(e) {}
+    }, 5000);
 
     while (Date.now() - start < maxWait) {
-        const m = await getMonitor(page1);
+        const m = await getMonitor(page2); // نراقب صفحة الضيف
         if (!m) { await sleep(80); continue; }
 
         if (!m.connected && m.disconnectCount >= 1) {
             await sleep(END_CONFIRM_WAIT);
-            const m2 = await getMonitor(page1);
+            const m2 = await getMonitor(page2);
             if (m2 && !m2.connected && m2.disconnectCount >= 1) {
                 const gameTime = ((Date.now() - start) / 1000).toFixed(1);
                 console.log(`🏆 انتهت اللعبة (${cycles} دورة، ${gameTime}s)`);
@@ -595,14 +576,18 @@ async function waitForGameEnd(page1, page2, maxWait) {
             }
         }
 
-        if (m.connected && !inFlight) {
-            const now = Date.now();
-            if (now - lastCycleTime >= TARGET_CYCLE_MS) {
-                lastCycleTime = now;
-                cycles++;
-                inFlight = true;
-                performFullCycle(page2, page1).finally(() => { inFlight = false; });
-            }
+        if (m.connected && !guestClicksDone) {
+            guestClicksDone = true;
+            // بدء الضغط المتكرر
+            const interval = setInterval(async () => {
+                const mNow = await getMonitor(page2);
+                if (mNow && mNow.connected) {
+                    await clickGuest(page2);
+                    cycles++;
+                } else {
+                    clearInterval(interval);
+                }
+            }, GUEST_CLICK_INTERVAL);
         }
         await sleep(80);
     }
@@ -928,6 +913,8 @@ async function runForever() {
             await sleep(MIN_WAIT_AFTER_DISCONNECT);
             console.log(`\n🔄 تجهيز الجولة ${round + 1}...`);
 
+            // إعادة إنشاء لوبي جديد مع تجديد الصفحات (لأن المنشئ أُغلق)
+            await ctx.recreatePages();
             const setup = await createLobbySmart(TOKEN_HOST, lobbyId);
             if (!setup) {
                 const fresh = await createLobbySmart(TOKEN_HOST, null);
